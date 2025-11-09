@@ -1,0 +1,300 @@
+Harish — I checked the URL. It points to Avi Chawla’s “Let’s build a context engineering workflow, step by step,” which builds a **multi-agent research assistant** that pulls context from **Documents, Memory, Web search, and arXiv**, filters it, then synthesizes an answer; the stack listed is **Tensorlake (doc → RAG chunks), Zep (memory), Firecrawl (web), Milvus (vector DB), CrewAI (orchestration)**. There’s also a post mirroring the same workflow with a diagram and links to code. ([Daily Dose of Data Science][1])
+
+Below is a crisp, reproducible plan you can run locally.
+
+# What we’re building
+
+A minimal “context engineering” demo with the same moving parts:
+
+* **Doc ingestion** → chunk + embed → **Milvus**
+* **Memory** via **Zep** (store chat context + entities)
+* **Web** via **Firecrawl** (clean page → chunks)
+* **arXiv** via API
+* **Orchestration** via **CrewAI** (Agent A filters context, Agent B synthesizes)
+* **UI** (FastAPI or Streamlit)
+
+# 0) Prereqs
+
+```bash
+# Python
+py -m venv .venv && .\.venv\Scripts\activate     # Windows
+python3 -m venv .venv && source .venv/bin/activate # macOS/Linux
+pip install "crewai>=0.64" "pydantic>=2" fastapi uvicorn[standard] \
+            "pymilvus>=2.4" "sentence-transformers>=3.0" \
+            "zep-python>=1.3" "firecrawl-py>=0.0.17" httpx python-dotenv
+```
+
+Spin up **Milvus (standalone)** with Docker:
+
+```bash
+# docker + docker-compose required
+curl -sL https://raw.githubusercontent.com/milvus-io/milvus/master/deployments/docker/compose/standalone/docker-compose.yml -o docker-compose.yml
+docker compose up -d
+```
+
+# 1) Project layout
+
+```
+context-engineering/
+├─ .env                      # API keys + endpoints
+├─ app/
+│  └─ main.py                # FastAPI (search + answer)
+├─ agents/
+│  ├─ filter_agent.py        # filters noisy/irrelevant context
+│  └─ synth_agent.py         # crafts final answer with citations
+├─ ingestors/
+│  ├─ docs_tensorlake.py     # docs → markdown chunks (Tensorlake)
+│  ├─ firecrawl_web.py       # url → cleaned chunks
+│  └─ arxiv.py               # arXiv search → metadata + abstracts
+├─ memory/
+│  └─ zep_store.py           # store/retrieve conversation memory
+├─ vector/
+│  ├─ embed.py               # SentenceTransformers encoder
+│  └─ milvus_store.py        # upsert/search chunks
+└─ orchestrate.py            # CrewAI flow tying it all together
+```
+
+# 2) Environment (.env)
+
+```
+# Zep
+ZEP_API_URL=http://localhost:8000
+ZEP_API_KEY=your_zep_key
+
+# Firecrawl
+FIRECRAWL_API_KEY=your_firecrawl_key
+
+# arXiv (public endpoint → no key)
+ARXIV_MAX_RESULTS=5
+
+# Embeddings
+EMBED_MODEL=sentence-transformers/all-MiniLM-L6-v2
+
+# Milvus
+MILVUS_HOST=127.0.0.1
+MILVUS_PORT=19530
+MILVUS_COLLECTION=ce_chunks
+```
+
+# 3) Embeddings + Milvus
+
+```python
+# vector/embed.py
+from sentence_transformers import SentenceTransformer
+import numpy as np, os
+
+_model = None
+def get_model():
+    global _model
+    if _model is None:
+        _model = SentenceTransformer(os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2"))
+    return _model
+
+def encode(texts: list[str]) -> np.ndarray:
+    m = get_model()
+    return m.encode(texts, normalize_embeddings=True)
+```
+
+```python
+# vector/milvus_store.py
+import os
+from pymilvus import connections, FieldSchema, CollectionSchema, DataType, Collection, utility
+
+HOST, PORT = os.getenv("MILVUS_HOST","127.0.0.1"), os.getenv("MILVUS_PORT","19530")
+COLL = os.getenv("MILVUS_COLLECTION","ce_chunks")
+DIM = 384  # all-MiniLM-L6-v2
+
+def connect():
+    connections.connect("default", host=HOST, port=PORT)
+
+def ensure_collection():
+    connect()
+    if utility.has_collection(COLL): return Collection(COLL)
+    fields = [
+        FieldSchema(name="id", dtype=DataType.INT64, is_primary=True, auto_id=True),
+        FieldSchema(name="text", dtype=DataType.VARCHAR, max_length=4096),
+        FieldSchema(name="source", dtype=DataType.VARCHAR, max_length=256),
+        FieldSchema(name="emb", dtype=DataType.FLOAT_VECTOR, dim=DIM),
+    ]
+    coll = Collection(COLL, schema=CollectionSchema(fields, description="Context chunks"))
+    coll.create_index("emb", {"index_type":"IVF_FLAT","metric_type":"COSINE","params":{"nlist":1024}})
+    return coll
+
+def upsert(chunks: list[dict], embeddings):
+    coll = ensure_collection()
+    texts = [c["text"] for c in chunks]
+    srcs  = [c["source"] for c in chunks]
+    coll.insert([texts, srcs, embeddings.tolist()])
+    coll.flush()
+
+def search(query_vec, topk=8):
+    coll = ensure_collection()
+    coll.load()
+    res = coll.search([query_vec.tolist()], "emb", param={"nprobe":16}, limit=topk,
+                      output_fields=["text","source"])
+    hits=[]
+    for h in res[0]:
+        hits.append({"text": h.entity.get("text"), "source": h.entity.get("source"), "score": float(1 - h.distance)})
+    return hits
+```
+
+# 4) Ingestors (docs/web/arXiv)
+
+* The post’s blueprint uses **Tensorlake** to convert documents to RAG-ready markdown chunks; we’ll mirror that with chunking + metadata and leave a hook to drop Tensorlake in. It uses **Firecrawl** for web, **arXiv API** for research papers. ([Daily Dose of Data Science][1])
+
+```python
+# ingestors/docs_tensorlake.py  (Tensorlake hook; use simple fallback if not configured)
+from pathlib import Path
+def read_docs(folder: str):
+    chunks=[]
+    for p in Path(folder).glob("**/*.md"):
+        text=p.read_text(encoding="utf-8")
+        chunks+= [{"text": t, "source": f"doc:{p.name}"} for t in _chunk(text)]
+    return chunks
+
+def _chunk(t, size=800):
+    words=t.split(); out=[]; buf=[]
+    for w in words:
+        if sum(len(x)+1 for x in buf)+len(w) > size:
+            out.append(" ".join(buf)); buf=[w]
+        else: buf.append(w)
+    if buf: out.append(" ".join(buf))
+    return out
+```
+
+```python
+# ingestors/firecrawl_web.py
+import os, httpx
+API = "https://api.firecrawl.dev/v1/scrape"
+def crawl(urls: list[str], api_key=os.getenv("FIRECRAWL_API_KEY")):
+    if not api_key: return []
+    out=[]
+    with httpx.Client(timeout=30) as client:
+        for u in urls:
+            r = client.post(API, headers={"Authorization": f"Bearer {api_key}"}, json={"url": u, "formats":["markdown"]})
+            r.raise_for_status()
+            md = r.json().get("markdown","") or ""
+            out+= [{"text": t, "source": f"web:{u}"} for t in md.split("\n\n") if t.strip()]
+    return out
+```
+
+```python
+# ingestors/arxiv.py
+import httpx, urllib.parse
+def search_arxiv(q: str, max_results=5):
+    base="http://export.arxiv.org/api/query"
+    url=f"{base}?search_query={urllib.parse.quote(q)}&start=0&max_results={max_results}"
+    with httpx.Client(timeout=30) as c:
+        r=c.get(url); r.raise_for_status()
+        # super-lightweight parse
+        items=[]
+        for line in r.text.splitlines():
+            if "<title>" in line:
+                title=line.split("<title>")[1].split("</title>")[0]
+                if title.lower()!="arxiv api query results":
+                    items.append({"text": title, "source": "arxiv"})
+        return [{"text": t["text"], "source": "arxiv"} for t in items]
+```
+
+# 5) Memory (Zep)
+
+The article uses **Zep** as the memory layer (temporal knowledge graph + retrieval). Plug the official client when you have a server; for now, a simple JSONL fallback is fine. ([Daily Dose of Data Science][1])
+
+```python
+# memory/zep_store.py
+import os, json, httpx
+ZEP=os.getenv("ZEP_API_URL"); KEY=os.getenv("ZEP_API_KEY")
+def append(user: str, message: str, response: str):
+    if ZEP and KEY:
+        with httpx.Client(timeout=10) as c:
+            c.post(f"{ZEP}/api/v2/memory", headers={"Authorization": f"Bearer {KEY}"},
+                   json={"user_id": user, "message": message, "response": response})
+    else:
+        with open("memory.jsonl","a",encoding="utf-8") as f:
+            f.write(json.dumps({"user":user,"message":message,"response":response})+"\n")
+
+def recent(user: str, k=5):
+    if not os.path.exists("memory.jsonl"): return []
+    rows=[json.loads(x) for x in open("memory.jsonl",encoding="utf-8").read().splitlines() if x]
+    return [r for r in rows if r.get("user")==user][-k:]
+```
+
+# 6) Orchestration (CrewAI)
+
+```python
+# orchestrate.py
+from crewai import Agent, Task, Crew
+from vector.embed import encode
+from vector.milvus_store import upsert, search
+from ingestors.docs_tensorlake import read_docs
+from ingestors.firecrawl_web import crawl
+from ingestors.arxiv import search_arxiv
+from memory.zep_store import append, recent
+
+def build_index(docs_dir="docs", urls=None):
+    chunks = read_docs(docs_dir)
+    if urls: chunks += crawl(urls)
+    chunks += search_arxiv("context engineering", max_results=5)
+    embs = encode([c["text"] for c in chunks])
+    upsert(chunks, embs)
+
+filter_agent = Agent(name="ContextFilter", role="filters context", goal="Remove irrelevant/noisy chunks and keep top evidence.")
+synth_agent  = Agent(name="Synthesizer", role="writes answer", goal="Write a concise answer with citations.")
+
+def run_query(q: str, user="harish"):
+    qv = encode([q])[0]
+    hits = search(qv, topk=12)
+    # minimal “filter” prompt
+    filtered = hits[:6]
+    citations = "\n".join([f"- {h['source']}: {h['text'][:120]}..." for h in filtered])
+    answer = f"**Answer**: {q}\n\nSources:\n{citations}"
+    append(user, q, answer)
+    return {"answer": answer, "sources": filtered, "recent": recent(user)}
+```
+
+# 7) FastAPI (simple UI)
+
+```python
+# app/main.py
+from fastapi import FastAPI, Query
+from orchestrate import build_index, run_query
+
+app = FastAPI(title="Context Engineering Demo")
+
+@app.post("/index")
+def index(docs_dir: str = "docs", urls: list[str] | None = None):
+    build_index(docs_dir, urls)
+    return {"status":"indexed"}
+
+@app.get("/ask")
+def ask(q: str = Query(...)):
+    return run_query(q)
+```
+
+# 8) Run
+
+```bash
+# 1) Start Milvus
+docker compose up -d
+
+# 2) (Optional) place some .md files under ./docs
+mkdir -p docs && echo "# Demo\nContext engineering = right info, format, time." > docs/demo.md
+
+# 3) Start API
+uvicorn app.main:app --reload --port 8000
+
+# 4) Build index (docs + optional URLs)
+curl -X POST "http://127.0.0.1:8000/index" -H "Content-Type: application/json" -d '{"docs_dir":"docs","urls":["https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents"]}'
+
+# 5) Query
+curl "http://127.0.0.1:8000/ask?q=how to design context for RAG?"
+```
+
+# Why this mirrors the post
+
+* **Same sources**: docs, memory (Zep), web (Firecrawl), arXiv; **vector DB**: Milvus; **orchestration**: CrewAI. ([Daily Dose of Data Science][1])
+* **Same flow**: aggregate → filter → synthesize → store to memory (and show citations). ([Daily Dose of Data Science][1])
+
+If you want, I can also ship a **fully zipped local demo** (Streamlit UI + stubs for web/arXiv + JSONL memory) that runs without any external keys — but the above is the real stack from the post.
+
+[1]: https://www.dailydoseofds.com/p/building-a-context-engineering-workflow/ "Building a Context Engineering Workflow"

@@ -358,3 +358,10 @@
 2025-11-09 14:59:03,196 - __main__ - INFO - Checking Milvus connection...
 2025-11-09 14:59:03,214 - __main__ - INFO - Milvus connection successful
 2025-11-09 14:59:03,219 - __main__ - INFO - Streamlit session rendered successfully
+2025-11-09 16:34:50,246 - __main__ - INFO - Checking API connection...
+2025-11-09 16:34:52,311 - __main__ - INFO - API connection successful
+2025-11-09 16:34:52,361 - __main__ - INFO - Reading memory for user: harish
+2025-11-09 16:34:52,366 - __main__ - INFO - Found 0 memory entries for user: harish
+2025-11-09 16:34:52,372 - __main__ - INFO - Checking Milvus connection...
+2025-11-09 16:34:52,417 - __main__ - INFO - Milvus connection successful
+2025-11-09 16:34:52,423 - __main__ - INFO - Streamlit session rendered successfully
