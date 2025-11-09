@@ -1,0 +1,28 @@
+# requirements-optional.txt
+# Optional dependencies for enhanced features
+
+# For CrewAI agent orchestration (requires OpenAI API key)
+# crewai>=0.64
+
+# For web scraping with Firecrawl (requires Firecrawl API key)
+# firecrawl-py>=0.0.17
+
+# For enhanced memory with Zep (requires Zep server)
+# zep-python>=1.3
+
+# Note: The main requirements.txt includes these by default.
+# Comment them out in requirements.txt if you don't need them.
+# The system will fall back to simpler implementations:
+#
+# - No CrewAI → Simple filter/synthesis functions
+# - No Firecrawl → Local documents + arXiv only
+# - No Zep → JSONL memory storage
+#
+# Core dependencies (always required):
+# - fastapi
+# - uvicorn[standard]
+# - pymilvus>=2.4
+# - sentence-transformers>=3.0
+# - httpx
+# - python-dotenv
+# - pydantic>=2
