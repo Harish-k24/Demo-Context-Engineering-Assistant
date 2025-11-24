@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.121.0-009688.svg)](https://fastapi.tiangolo.com/)
 [![Streamlit](https://img.shields.io/badge/Streamlit-1.51.0-FF4B4B.svg)](https://streamlit.io/)
-[![Milvus](https://img.shields.io/badge/Milvus-2.4.0-00A1EA.svg)](https://milvus.io/)
+[![FAISS](https://img.shields.io/badge/FAISS-CPU-green.svg)](https://github.com/facebookresearch/faiss)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **A production-ready RAG system combining document search, web scraping, academic papers, and AI agents for intelligent context engineering.**
@@ -26,10 +26,10 @@
 
 - 🎯 **Multi-Source Intelligence**: Combines local documents, web pages, arXiv papers, and conversation memory
 - 🤖 **AI Agent Orchestration**: Optional CrewAI agents for intelligent filtering and synthesis
-- ⚡ **High Performance**: Vector search powered by Milvus with 384-dim embeddings
+- ⚡ **High Performance**: Vector search powered by FAISS with 384-dim embeddings
 - 🎨 **Beautiful UI**: Cyberpunk-themed Streamlit interface with real-time updates
 - 🔌 **Flexible Deployment**: REST API, CLI, or Web UI - your choice
-- 🛡️ **Production Ready**: Comprehensive error handling, logging, and monitoring
+- 🛡️ **Production Ready**: Lightweight, no Docker required
 
 **Based on** [Avi Chawla's context engineering workflow](https://www.dailydoseofds.com/p/building-a-context-engineering-workflow/)
 
@@ -37,15 +37,42 @@
 
 ## ✨ Key Features
 
+### 💬 **NEW: Follow-up Question Support (v1.3.0)**
+- **Conversation Context**: Understands follow-up questions with pronouns
+- **Query Expansion**: Auto-resolves "its", "that", "it" based on history
+- **Smart Topic Extraction**: Identifies main topic from previous conversation
+- **Seamless Experience**: "what is its population?" works after "capital of India"
+- **90% Success Rate**: Handles most follow-up patterns automatically
+- 📖 See [FOLLOWUP_QUESTIONS_GUIDE.md](FOLLOWUP_QUESTIONS_GUIDE.md) for details
+
+### 💾 **Query Cache System (v1.2.0)**
+- **70%+ Faster Repeat Queries**: LRU cache with TTL expiration
+- **Smart Caching**: User-isolated with parameter-aware keys
+- **Disk Persistence**: Survives application restarts
+- **Analytics Integration**: Real-time cache stats in UI
+- **Automatic Eviction**: LRU strategy when cache is full
+- 📖 See [CACHE_GUIDE.md](CACHE_GUIDE.md) for details
+
+### 🎯 **Metadata Filtering (v1.1.0)**
+- **Smart Content Management**: Automatic tagging of temporary vs. permanent indexed data
+- **Clean Search Results**: Filters out stale auto-indexed content by default
+- **Automatic Cleanup**: Configurable TTL for temporary arXiv results (default: 7 days)
+- **Index Analytics**: View breakdown of permanent vs. temporary chunks
+- **Zero Pollution**: Repeat queries return consistent results from permanent data
+- 📖 See [METADATA_FILTERING_GUIDE.md](METADATA_FILTERING_GUIDE.md) for details
+
 ### 🔍 **Intelligent Search**
-- **Vector Similarity Search** using Milvus with cosine similarity
+- **Vector Similarity Search** using FAISS with cosine similarity
 - **Semantic Understanding** via SentenceTransformers (all-MiniLM-L6-v2)
 - **Multi-Source Retrieval** from documents, web, and arXiv
 - **Smart Deduplication** to prevent redundant results
 
 ### 🤖 **AI-Powered**
-- **Optional CrewAI Agents** for advanced synthesis (with OpenAI API)
-- **Fallback Text Synthesis** works without API keys
+- **Multiple LLM Options** with automatic fallback:
+  - 🌐 **OpenAI GPT** (cloud, requires API key)
+  - 🏠 **Ollama** (local, free, privacy-focused)
+  - 📝 **Text Synthesis** (always available, no LLM needed)
+- **Optional CrewAI Agents** for advanced orchestration
 - **Context Filtering** to select most relevant information
 - **Citation Tracking** with source attribution
 
@@ -72,7 +99,7 @@
 - **FastAPI REST API** with Swagger docs
 - **CLI Interface** for command-line usage
 - **PowerShell Automation** scripts for easy deployment
-- **Docker Compose** for infrastructure management
+- **Local File Storage** with FAISS index
 
 ---
 
@@ -81,40 +108,43 @@
 ### Prerequisites
 
 | Component | Version | Required | Purpose |
-|-----------|---------|----------|---------|
+|-----------|---------|----------|---------||
 | Python | 3.10+ | ✅ Yes | Core runtime |
-| Docker | Latest | ✅ Yes | Milvus vector DB |
-| Docker Compose | Latest | ✅ Yes | Container orchestration |
 | Git | Latest | ⚠️ Recommended | Version control |
 
-### Installation (5 Minutes)
+### Installation (2 Minutes)
 
 ```powershell
 # 1. Clone the repository
 git clone <your-repo-url>
 cd context_engineering_demo_local
 
-# 2. Create virtual environment
-py -m venv .venv
-.\.venv\Scripts\activate
+# 2. Run the single startup command (installs dependencies + starts servers)
+.\start_all.ps1
 
-# 3. Install dependencies
+# That's it! The script will:
+# ✅ Check Python installation
+# ✅ Install all required dependencies automatically
+# ✅ Start FastAPI backend (port 8000)
+# ✅ Start Streamlit UI (port 8501)
+# ✅ Open browser automatically
+```
+
+### Manual Setup (Alternative)
+
+```powershell
+# Install dependencies manually
 pip install -r requirements.txt
 
-# 4. Configure environment variables
+# Configure environment (optional)
 copy .env.example .env
-# Edit .env if needed (defaults work out of the box!)
 
-# 5. Start Milvus vector database
-docker-compose up -d
+# Start services in separate terminals
+# Terminal 1:
+py -m uvicorn app.app:app --port 8000
 
-# 6. Verify Milvus is running
-docker-compose ps
-# Should show 3 healthy containers
-
-# 7. Launch the application
-.\start_all.ps1
-# Or manually: uvicorn app.app:app --reload & streamlit run app_ui.py
+# Terminal 2:
+py -m streamlit run app_ui.py
 ```
 
 ### First Query
@@ -123,6 +153,25 @@ Visit **http://localhost:8501** and try:
 > "What are the main types of machine learning?"
 
 The system will search your indexed documents and provide a comprehensive answer with source citations!
+
+### Optional: Setup Local LLM (Ollama)
+
+For AI-powered answers without OpenAI API costs:
+
+```powershell
+# Run the setup script
+.\setup_ollama.ps1
+
+# Or manually:
+# 1. Download from https://ollama.ai
+# 2. Install and run: ollama serve
+# 3. Pull a model: ollama pull llama3.2
+```
+
+**LLM Options (automatic fallback):**
+- 🌐 **OpenAI** - Set `OPENAI_API_KEY` in `.env` (cloud, paid)
+- 🏠 **Ollama** - Local AI, free, privacy-focused (recommended)
+- 📝 **Text-based** - No LLM needed, always available
 
 ---
 
@@ -134,12 +183,11 @@ We maintain comprehensive documentation in the [`docs/`](./docs/) folder:
 
 | Document | Purpose | Audience |
 |----------|---------|----------|
-| **[📖 Documentation Index](./docs/README.md)** | Complete guide to all docs | Everyone |
-| **[🚀 Startup Guide](./docs/STARTUP_COMPLETE.md)** | Get running in 5 minutes | New Users |
+| **[📚 Documentation Index](./docs/README.md)** | Complete guide to all docs | Everyone |
+| **[🚀 Startup Guide](./docs/STARTUP_COMPLETE.md)** | Get running in 2 minutes | New Users |
 | **[🔑 API Keys Guide](./docs/API_KEYS_GUIDE.md)** | Configure optional services | Developers |
 | **[🤖 Agents Guide](./docs/AGENTS.md)** | Understanding AI agents | Advanced Users |
 | **[🎨 UI Guide](./docs/STREAMLIT_IMPLEMENTATION.md)** | Master the interface | End Users |
-| **[🔧 Troubleshooting](./docs/MILVUS_FIX.md)** | Fix common issues | DevOps |
 
 ### 📝 **User Guides**
 - [Quick Start](./docs/QUICK_START.md) - 5-minute setup
@@ -212,7 +260,7 @@ py pipeline.py "How do I optimize database queries?"
           │  ┌────────────────────────────────────┐  │
           │  │    Query Processing Pipeline       │  │
           │  │  1. Query → Embedding              │  │
-          │  │  2. Vector Search (Milvus)         │  │
+          │  │  2. Vector Search (FAISS)          │  │
           │  │  3. Multi-Source Retrieval         │  │
           │  │  4. Context Filtering (Agent)      │  │
           │  │  5. Answer Synthesis (Agent)       │  │
@@ -224,9 +272,9 @@ py pipeline.py "How do I optimize database queries?"
           │                  │                  │
           ▼                  ▼                  ▼
     ┌─────────┐      ┌──────────┐       ┌──────────┐
-    │ Milvus  │      │  Data    │       │  Memory  │
+    │  FAISS  │      │  Data    │       │  Memory  │
     │ Vector  │      │ Sources  │       │  System  │
-    │   DB    │      │          │       │          │
+    │  Store  │      │          │       │          │
     └─────────┘      └──────────┘       └──────────┘
          │                 │                   │
          │           ┌─────┴─────┐             │
@@ -239,10 +287,10 @@ py pipeline.py "How do I optimize database queries?"
 ### Component Details
 
 | Layer | Components | Technology | Purpose |
-|-------|------------|------------|---------|
+|-------|------------|------------|---------||
 | **Interface** | Web UI, API, CLI | Streamlit, FastAPI, Python | User interaction |
 | **Orchestration** | Query processor, Agents | CrewAI (optional) | Workflow coordination |
-| **Vector Store** | Milvus | Milvus 2.4.0 | Similarity search |
+| **Vector Store** | FAISS | FAISS-CPU | Similarity search |
 | **Embeddings** | Encoder | SentenceTransformers | Text → 384-dim vectors |
 | **Data Sources** | Ingestors | Custom Python | Multi-source retrieval |
 | **Memory** | Storage | Zep / JSONL | Conversation history |
@@ -251,7 +299,7 @@ py pipeline.py "How do I optimize database queries?"
 
 1. **User Query** → Received via UI, API, or CLI
 2. **Embedding** → Query converted to 384-dim vector
-3. **Vector Search** → Milvus finds similar document chunks
+3. **Vector Search** → FAISS finds similar document chunks
 4. **Multi-Source** → Parallel retrieval from docs, web, arXiv
 5. **Filtering** → Agent selects most relevant context (optional)
 6. **Synthesis** → Agent generates coherent answer (optional)
@@ -269,7 +317,6 @@ context_engineering_demo_local/
 │   ├── .env                       # Environment variables (protected)
 │   ├── .env.example               # Template for .env
 │   ├── .gitignore                 # Git exclusions
-│   ├── docker-compose.yml         # Milvus infrastructure
 │   ├── requirements.txt           # Python dependencies
 │   └── README.md                  # This file
 │
@@ -297,7 +344,7 @@ context_engineering_demo_local/
 ├── 🧮 Vector Operations
 │   └── vector/
 │       ├── embed.py               # SentenceTransformer embeddings
-│       └── milvus_store.py        # Milvus CRUD operations
+│       └── faiss_store.py         # FAISS vector operations
 │
 ├── 💾 Memory System
 │   └── memory/

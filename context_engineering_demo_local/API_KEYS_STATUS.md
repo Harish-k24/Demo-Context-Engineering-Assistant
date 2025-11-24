@@ -34,7 +34,8 @@
 
 #### 1. OpenAI API (AI Agents)
 **What it adds:**
-- CrewAI agent-based synthesis
+- CrewAI agent-based synthesisvolumes/ - Empty Docker volumes directory
+
 - Intelligent context filtering
 - Higher quality answers
 

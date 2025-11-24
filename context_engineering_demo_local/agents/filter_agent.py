@@ -21,7 +21,10 @@ def create_filter_agent():
 
 # Simple fallback filter function
 def filter_context(chunks, top_k=6):
-    """Fallback filter: remove duplicates and take top K by score"""
+    """
+    Fallback filter: prioritize local content over web/arXiv, remove duplicates, take top K.
+    Local indexed content gets priority over real-time web/arXiv results.
+    """
     if not chunks:
         return []
     
@@ -37,6 +40,17 @@ def filter_context(chunks, top_k=6):
             unique_chunks.append(chunk)
             seen_texts.add(fingerprint)
     
-    # Sort by score and return top K
-    sorted_chunks = sorted(unique_chunks, key=lambda x: x.get('score', 0.0), reverse=True)
+    # Prioritize local results by adding bonus to their scores
+    def get_priority_score(chunk):
+        score = chunk.get('score', 0.0)
+        source = chunk.get('source', '')
+        
+        # Permanent indexed content (docs, indexed arxiv/web) gets +0.15 bonus
+        # This ensures local content appears before web/arxiv realtime results
+        if not source.startswith(('web:realtime', 'arxiv:realtime', 'arxiv:auto')):
+            return score + 0.15  # Boost local content
+        return score
+    
+    # Sort by priority score (local content prioritized) and return top K
+    sorted_chunks = sorted(unique_chunks, key=get_priority_score, reverse=True)
     return sorted_chunks[:top_k]

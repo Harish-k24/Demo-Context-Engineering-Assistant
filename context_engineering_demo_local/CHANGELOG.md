@@ -5,13 +5,88 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2025-11-23
+
+### 🎯 Major Feature: Metadata Filtering
+
+#### Added
+- **Metadata Filtering System** for FAISS vector store
+  - Tags all auto-indexed arXiv content as "temporary" with timestamps
+  - Separates permanent indexed data from temporary query results
+  - Prevents index pollution from real-time arXiv searches
+  - Configurable TTL for automatic cleanup of stale content
+  
+- **Enhanced Metadata Structure**
+  - `timestamp`: ISO timestamp when content was indexed
+  - `query_id`: MD5 hash of source query (for tracking auto-indexed content)
+  - `is_temporary`: Boolean flag for temporary vs. permanent content
+  - Automatic migration of existing indexes to new format
+  
+- **Filtered Search Capabilities**
+  - `exclude_temporary` parameter to filter out auto-indexed content
+  - `max_age_days` parameter to exclude old content
+  - Default behavior: searches only permanent data for clean results
+  
+- **Automatic Cleanup System**
+  - Runs before each query to remove stale temporary content
+  - Configurable TTL via `ARXIV_AUTO_INDEX_TTL` (default: 7 days)
+  - Preserves permanent indexed data while cleaning temporary content
+  
+- **Index Management Tools**
+  - `manage_index.py` CLI utility for stats and cleanup
+  - Commands: `stats`, `cleanup`, `clear-temp`, `clear-all`
+  - UI controls in Streamlit sidebar for cleanup and statistics
+  
+- **New API Functions**
+  - `get_index_stats()`: View permanent vs. temporary content breakdown
+  - `cleanup_temporary_content()`: Remove content by age or query ID
+  - `clear_temporary_only()`: Remove all temporary content
+  
+- **Configuration Options**
+  - `ENABLE_ARXIV_AUTO_INDEX`: Toggle auto-indexing (default: true)
+  - `ARXIV_AUTO_INDEX_TTL`: Days to keep temporary content (default: 7)
+
+#### Changed
+- **Search Behavior**
+  - Now excludes temporary content by default for consistent results
+  - Repeat queries return clean results from permanent index
+  - Optional `include_temporary` parameter for debugging
+  
+- **Auto-Indexing**
+  - arXiv results tagged with `source="arxiv:auto"` instead of `"arxiv"`
+  - Query ID generated from MD5 hash of original query
+  - Timestamp and temporary flag added to all auto-indexed content
+  
+- **Orchestration**
+  - `run_query()` now cleans up stale content before searching
+  - Shows index statistics (permanent vs. temporary) in console
+  - Better separation of concerns between permanent and temporary data
+
+#### Fixed
+- **Search Consistency Issue**
+  - Second searches no longer return confusing mixed results
+  - Index no longer polluted by previous real-time arXiv queries
+  - Clean, predictable behavior across multiple queries
+
+#### Documentation
+- Added comprehensive `METADATA_FILTERING_GUIDE.md`
+- Updated `.env` with detailed filtering configuration
+- Enhanced inline documentation in `faiss_store.py`
+
+### 📝 Notes
+- **Migration**: Existing indexes auto-migrate on first run
+- **Backward Compatible**: Old indexes work with default `is_temporary=False`
+- **Performance**: Filtering improves search speed by reducing vector count
+
+---
+
 ## [1.0.0] - 2025-11-09
 
-### 🎉 Initial Release
+###  Initial Release
 
 First production-ready release of Context Engineering Assistant!
 
-### ✨ Added
+###  Added
 
 #### Core Features
 - **Vector Search System** using Milvus 2.4.0
@@ -29,10 +104,10 @@ First production-ready release of Context Engineering Assistant!
 
 #### User Interfaces
 - Streamlit web application with 4 tabs:
-  - 💬 Chat - Query interface
-  - 📚 Sources - Document browser
-  - 🧠 Memory - Conversation history
-  - 📊 Stats - System dashboard
+  - Chat - Query interface
+  - Sources - Document browser
+  -  Memory - Conversation history
+  - Stats - System dashboard
 - FastAPI REST API with Swagger docs
 - CLI interface via `pipeline.py`
 

@@ -1,88 +1,111 @@
 # Context Engineering Assistant - Complete Startup Script
-# This script starts all services in the correct order
+# This script checks dependencies and starts all services (FastAPI + Streamlit)
 
 $ErrorActionPreference = "Stop"
 
 Write-Host "`n========================================" -ForegroundColor Cyan
 Write-Host "  CONTEXT ENGINEERING ASSISTANT" -ForegroundColor Cyan
-Write-Host "  Complete System Startup" -ForegroundColor Cyan
+Write-Host "  System Startup (FAISS Edition)" -ForegroundColor Cyan
 Write-Host "========================================`n" -ForegroundColor Cyan
 
-# Step 1: Check Docker
-Write-Host "[1/5] Checking Docker..." -ForegroundColor Yellow
+# Step 1: Check Python
+Write-Host "[1/4] Checking Python..." -ForegroundColor Yellow
 try {
-    $dockerVersion = docker --version
-    Write-Host "  [OK] Docker is installed: $dockerVersion" -ForegroundColor Green
+    $pythonVersion = py --version
+    Write-Host "  [OK] Python is installed: $pythonVersion" -ForegroundColor Green
 } catch {
-    Write-Host "  [CROSS] Docker is not installed or not in PATH" -ForegroundColor Red
-    Write-Host "  Please install Docker Desktop from: https://www.docker.com/products/docker-desktop" -ForegroundColor Yellow
+    Write-Host "  [ERROR] Python not found" -ForegroundColor Red
+    Write-Host "  Please install Python 3.10+ from: https://www.python.org" -ForegroundColor Yellow
     exit 1
 }
 
-# Step 2: Start Milvus
-Write-Host "`n[2/5] Starting Milvus vector database..." -ForegroundColor Yellow
-$ErrorActionPreference = "SilentlyContinue"
-docker-compose up -d 2>&1 | Out-Null
-$ErrorActionPreference = "Continue"
-Write-Host "  [OK] Docker containers starting..." -ForegroundColor Green
-Write-Host "  Waiting for Milvus to be healthy (30 seconds)..." -ForegroundColor Gray
+# Step 2: Check and Install Dependencies
+Write-Host "`n[2/4] Checking dependencies..." -ForegroundColor Yellow
+$requiredPackages = @("faiss-cpu", "fastapi", "uvicorn", "streamlit", "httpx", "sentence-transformers", "langchain-ollama")
+$missingPackages = @()
 
-Start-Sleep -Seconds 30
+foreach ($pkg in $requiredPackages) {
+    $installed = py -m pip show $pkg 2>$null
+    if (-not $installed) {
+        $missingPackages += $pkg
+    }
+}
 
-# Verify Milvus is running
-$milvusStatus = docker ps --filter "name=milvus-standalone" --format "{{.Status}}"
-if ($milvusStatus -like "*healthy*") {
-    Write-Host "  [OK] Milvus is healthy and ready" -ForegroundColor Green
+if ($missingPackages.Count -gt 0) {
+    Write-Host "  [INSTALLING] Missing packages: $($missingPackages -join ', ')" -ForegroundColor Yellow
+    py -m pip install -q -r requirements.txt
+    Write-Host "  [OK] All dependencies installed" -ForegroundColor Green
 } else {
-    Write-Host "  [WARNING] Milvus is starting (Status: $milvusStatus)" -ForegroundColor Yellow
-    Write-Host "  Waiting 15 more seconds..." -ForegroundColor Gray
-    Start-Sleep -Seconds 15
+    Write-Host "  [OK] All dependencies are already installed" -ForegroundColor Green
+}
+
+# Optional: Check for Ollama (local LLM)
+Write-Host "`n[2.5/4] Checking for local LLM..." -ForegroundColor Yellow
+try {
+    $ollamaCheck = Invoke-WebRequest -Uri "http://localhost:11434/api/tags" -UseBasicParsing -TimeoutSec 1 -ErrorAction Stop
+    Write-Host "  [OK] Ollama is running - will use for AI-powered answers" -ForegroundColor Green
+} catch {
+    Write-Host "  [INFO] Ollama not running - using text-based synthesis" -ForegroundColor Cyan
+    Write-Host "        To enable local LLM: Install Ollama from https://ollama.ai" -ForegroundColor DarkGray
+    Write-Host "        Then run: ollama serve && ollama pull llama3.2" -ForegroundColor DarkGray
 }
 
 # Step 3: Start FastAPI
-Write-Host "`n[3/5] Starting FastAPI backend..." -ForegroundColor Yellow
-$fastApiJob = Start-Job -ScriptBlock {
-    Set-Location $using:PWD
-    py -m uvicorn app.app:app --reload --port 8000
-}
+Write-Host "`n[3/4] Starting FastAPI backend..." -ForegroundColor Yellow
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PWD'; py -m uvicorn app.app:app --reload --port 8000"
 
 Start-Sleep -Seconds 5
 
 # Verify FastAPI is responding
-try {
-    $apiTest = Invoke-WebRequest -Uri "http://localhost:8000/" -UseBasicParsing -TimeoutSec 5
-    Write-Host "  [OK] FastAPI is running on http://localhost:8000" -ForegroundColor Green
-} catch {
-    Write-Host "  [WARNING] FastAPI is starting..." -ForegroundColor Yellow
-    Start-Sleep -Seconds 3
+$retries = 0
+$maxRetries = 10
+$apiReady = $false
+
+while ($retries -lt $maxRetries -and -not $apiReady) {
+    try {
+        $apiTest = Invoke-WebRequest -Uri "http://localhost:8000/" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+        $apiReady = $true
+        Write-Host "  [OK] FastAPI is running on http://localhost:8000" -ForegroundColor Green
+    } catch {
+        $retries++
+        if ($retries -lt $maxRetries) {
+            Write-Host "  [WAITING] FastAPI starting... ($retries/$maxRetries)" -ForegroundColor Yellow
+            Start-Sleep -Seconds 2
+        }
+    }
 }
 
-# Step 4: Build Index
-Write-Host "`n[4/5] Building vector index..." -ForegroundColor Yellow
-try {
-    $indexResult = Invoke-WebRequest -Method POST -Uri "http://localhost:8000/index?docs_dir=data/docs" -UseBasicParsing -TimeoutSec 30
-    $indexData = $indexResult.Content | ConvertFrom-Json
-    Write-Host "  [OK] Index built successfully" -ForegroundColor Green
-    Write-Host "    Status: $($indexData.status)" -ForegroundColor Gray
-} catch {
-    Write-Host "  [WARNING] Index build may have issues: $($_.Exception.Message)" -ForegroundColor Yellow
+if (-not $apiReady) {
+    Write-Host "  [WARNING] FastAPI may still be starting (check the API window)" -ForegroundColor Yellow
 }
 
-# Step 5: Start Streamlit
-Write-Host "`n[5/5] Starting Streamlit UI..." -ForegroundColor Yellow
-$streamlitJob = Start-Job -ScriptBlock {
-    Set-Location $using:PWD
-    py -m streamlit run app_ui.py
-}
+# Step 4: Start Streamlit
+Write-Host "`n[4/4] Starting Streamlit UI..." -ForegroundColor Yellow
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PWD'; py -m streamlit run app_ui.py --server.port 8501"
 
 Start-Sleep -Seconds 8
 
 # Verify Streamlit is responding
-try {
-    $uiTest = Invoke-WebRequest -Uri "http://localhost:8501/" -UseBasicParsing -TimeoutSec 10
-    Write-Host "  [OK] Streamlit UI is running on http://localhost:8501" -ForegroundColor Green
-} catch {
-    Write-Host "  [WARNING] Streamlit is starting..." -ForegroundColor Yellow
+$retries = 0
+$maxRetries = 15
+$uiReady = $false
+
+while ($retries -lt $maxRetries -and -not $uiReady) {
+    try {
+        $uiTest = Invoke-WebRequest -Uri "http://localhost:8501/" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+        $uiReady = $true
+        Write-Host "  [OK] Streamlit UI is running on http://localhost:8501" -ForegroundColor Green
+    } catch {
+        $retries++
+        if ($retries -lt $maxRetries) {
+            Write-Host "  [WAITING] Streamlit starting... ($retries/$maxRetries)" -ForegroundColor Yellow
+            Start-Sleep -Seconds 2
+        }
+    }
+}
+
+if (-not $uiReady) {
+    Write-Host "  [WARNING] Streamlit may still be starting (check the UI window)" -ForegroundColor Yellow
 }
 
 # Final Status
@@ -92,64 +115,37 @@ Write-Host "========================================`n" -ForegroundColor Cyan
 
 # Display status
 Write-Host "Services Running:" -ForegroundColor Yellow
-Write-Host "  [OK] Milvus:    docker ps (3 containers)" -ForegroundColor Green
+Write-Host "  [OK] FAISS:     Local index (./faiss_db/)" -ForegroundColor Green
 Write-Host "  [OK] FastAPI:   http://localhost:8000" -ForegroundColor Green
 Write-Host "  [OK] Streamlit: http://localhost:8501" -ForegroundColor Green
 
 Write-Host "`nDocuments Indexed:" -ForegroundColor Yellow
-$docs = Get-ChildItem data\docs\*.md
-Write-Host "  $($docs.Count) markdown files ready" -ForegroundColor Green
+$docs = Get-ChildItem data\docs\*.md -ErrorAction SilentlyContinue
+if ($docs) {
+    Write-Host "  $($docs.Count) markdown files ready" -ForegroundColor Green
+} else {
+    Write-Host "  No documents found in data/docs/" -ForegroundColor Yellow
+}
 
 Write-Host "`nNext Steps:" -ForegroundColor Yellow
 Write-Host "  1. Open browser: http://localhost:8501" -ForegroundColor White
-Write-Host "  2. Click example queries to test" -ForegroundColor White
-Write-Host "  3. Check Stats tab to verify Milvus connection" -ForegroundColor White
+Write-Host "  2. Try example queries to test the system" -ForegroundColor White
+Write-Host "  3. Add documents to data/docs/ and rebuild index" -ForegroundColor White
 
 Write-Host "`nImportant:" -ForegroundColor Yellow
-Write-Host "  - Keep this PowerShell window open" -ForegroundColor White
-Write-Host "  - Press Ctrl+C to stop all services" -ForegroundColor White
-Write-Host "  - Logs are in app_ui.log" -ForegroundColor White
+Write-Host "  - Two PowerShell windows opened (FastAPI + Streamlit)" -ForegroundColor White
+Write-Host "  - Close those windows to stop the services" -ForegroundColor White
+Write-Host "  - Or use: Stop-Process -Name python -Force" -ForegroundColor White
+Write-Host "  - API logs shown in FastAPI window" -ForegroundColor White
+Write-Host "  - UI logs shown in Streamlit window" -ForegroundColor White
 
-Write-Host "`nMonitoring services... (Press Ctrl+C to stop)`n" -ForegroundColor Cyan
+Write-Host "`n" -ForegroundColor Cyan
+Write-Host "Opening browser in 3 seconds..." -ForegroundColor Yellow
+Start-Sleep -Seconds 3
 
-# Monitor jobs
-try {
-    while ($true) {
-        # Check if jobs are still running
-        $fastApiRunning = (Get-Job -Id $fastApiJob.Id).State -eq "Running"
-        $streamlitRunning = (Get-Job -Id $streamlitJob.Id).State -eq "Running"
-        
-        if (-not $fastApiRunning) {
-            Write-Host "[WARNING] FastAPI stopped unexpectedly" -ForegroundColor Red
-            break
-        }
-        
-        if (-not $streamlitRunning) {
-            Write-Host "[WARNING] Streamlit stopped unexpectedly" -ForegroundColor Red
-            break
-        }
-        
-        Start-Sleep -Seconds 5
-    }
-} catch {
-    Write-Host "`n`nShutting down services..." -ForegroundColor Yellow
-}
+# Open browser
+Start-Process "http://localhost:8501"
 
-# Cleanup on exit
-Write-Host "`nStopping services..." -ForegroundColor Yellow
-
-# Stop jobs
-Stop-Job -Job $fastApiJob -ErrorAction SilentlyContinue
-Stop-Job -Job $streamlitJob -ErrorAction SilentlyContinue
-Remove-Job -Job $fastApiJob -ErrorAction SilentlyContinue
-Remove-Job -Job $streamlitJob -ErrorAction SilentlyContinue
-
-Write-Host "  [OK] FastAPI stopped" -ForegroundColor Green
-Write-Host "  [OK] Streamlit stopped" -ForegroundColor Green
-
-# Optionally stop Docker (commented out - uncomment if you want to stop Milvus too)
-# Write-Host "`nStopping Milvus..." -ForegroundColor Yellow
-# docker-compose down 2>&1 | Out-Null
-# Write-Host "  [OK] Milvus stopped" -ForegroundColor Green
-
-Write-Host "`nAll services stopped. Goodbye!`n" -ForegroundColor Green
+Write-Host "`n========================================" -ForegroundColor Cyan
+Write-Host "  Setup Complete! Enjoy!" -ForegroundColor Green
+Write-Host "========================================`n" -ForegroundColor Cyan

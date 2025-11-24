@@ -50,9 +50,24 @@ def search(query_vec, topk=8):
     
     hits = []
     for h in res[0]:
+        # For metric_type="COSINE", Milvus returns cosine distance where:
+        # - LOWER distance = MORE similar (better match)
+        # - Distance range is typically [0, 2]
+        # 
+        # We want to return similarity scores where HIGHER = better
+        # So we need to invert: score = 1 - distance
+        # 
+        # This gives us:
+        # - Distance 0.0 (identical) → Score 1.0 (perfect match)
+        # - Distance 1.0 (orthogonal) → Score 0.0 (no similarity)
+        # - Distance 2.0 (opposite) → Score -1.0 (negative not used in practice)
+        
+        distance = float(h.distance)
+        similarity_score = 1.0 - distance
+        
         hits.append({
             "text": h.entity.get("text"),
             "source": h.entity.get("source"),
-            "score": float(1 - h.distance)
+            "score": similarity_score
         })
     return hits
