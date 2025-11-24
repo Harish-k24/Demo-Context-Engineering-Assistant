@@ -31,7 +31,7 @@
 - 🔌 **Flexible Deployment**: REST API, CLI, or Web UI - your choice
 - 🛡️ **Production Ready**: Comprehensive error handling, logging, and monitoring
 
-**Based on** [Avi Chawla's context engineering workflow](https://www.dailydoseofds.com/p/building-a-context-engineering-workflow/)
+ 
 
 ---
 
@@ -827,5 +827,6 @@ in the Software without restriction...
 **Built with ❤️ using Python, Milvus, FastAPI, and Streamlit**
 
 [Report Bug](https://github.com/your-repo/issues) • [Request Feature](https://github.com/your-repo/issues) • [View Docs](./docs/)
+
 
 </div>
